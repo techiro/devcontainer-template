@@ -1,6 +1,6 @@
 {
     "id": "flutter",
-    "version": "2.0.2",
+    "version": "2.1.0",
     "name": "Flutter",
     "description": "Flutter stable SDK, Chromium and Linux desktop tools for VS Code and Codespaces (amd64 and arm64).",
     "documentationURL": "https://github.com/techiro/devcontainer-template/blob/main/src/flutter/README.md",

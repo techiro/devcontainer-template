@@ -8,10 +8,22 @@ sample="$(mktemp -d "$cache_root/flutter.XXXXXX")"
 reports="${SECURITY_REPORT_DIR:-$sample/security-reports}"
 mkdir -p "$reports"
 printf 'Smoke workspace: %s\n' "$sample"
+pub_volume=
+existing_pub_volumes="$(docker volume ls --filter 'name=flutter-pub-' --format '{{.Name}}')"
+mounted_pub_volume() {
+  docker inspect --format '{{range .Mounts}}{{if and (eq .Type "volume") (eq .Destination "/home/vscode/.pub-cache")}}{{.Name}}{{end}}{{end}}' "$1"
+}
 cleanup() {
   while IFS= read -r container_id; do
-    [ -z "$container_id" ] || docker rm -f "$container_id" >/dev/null || true
+    [ -n "$container_id" ] || continue
+    if [ -z "$pub_volume" ]; then
+      pub_volume="$(mounted_pub_volume "$container_id")" || true
+    fi
+    docker rm -f "$container_id" >/dev/null || true
   done < <(docker ps -aq --filter "label=devcontainer.local_folder=$sample")
+  if [[ "$pub_volume" == flutter-pub-* ]] && ! grep -Fxq -- "$pub_volume" <<<"$existing_pub_volumes"; then
+    docker volume rm "$pub_volume" >/dev/null
+  fi
 }
 trap cleanup EXIT
 export SAMPLE_DIR="$sample"
@@ -20,7 +32,9 @@ import json, os, pathlib, shutil
 source = pathlib.Path('src/flutter')
 target = pathlib.Path(os.environ['SAMPLE_DIR'])
 metadata = json.loads((source / 'devcontainer-template.json').read_text())
-shutil.copy(source / 'Dockerfile', target / 'Dockerfile')
+project_dockerfile = target / 'Dockerfile'
+project_dockerfile.write_text('FROM scratch\n')
+assert not (source / 'Dockerfile').exists(), 'Template would replace the project Dockerfile'
 shutil.copytree(source / '.devcontainer', target / '.devcontainer')
 config = target / '.devcontainer/devcontainer.json'
 text = config.read_text()
@@ -28,6 +42,7 @@ for name, option in metadata['options'].items():
     text = text.replace('${templateOption:' + name + '}', option['default'])
 assert '${templateOption:' not in text
 config.write_text(text)
+assert (config.parent / json.loads(text)['build']['dockerfile']).samefile(config.parent / 'Dockerfile')
 PY
 devcontainer up --workspace-folder "$sample"
 container_id="$(docker ps -q --filter "label=devcontainer.local_folder=$sample")"
@@ -37,6 +52,11 @@ docker image tag "$source_image" "$scan_ref"
 docker image inspect --format '{{.Id}}' "$scan_ref" > "$reports/image-id.txt"
 printf '%s\n' "$scan_ref" > "$reports/image-ref.txt"
 devcontainer exec --workspace-folder "$sample" flutter --version --machine > "$reports/sdk-version.json"
+pub_volume="$(mounted_pub_volume "$container_id")"
+if [[ "$pub_volume" != flutter-pub-* ]] || grep -Fxq -- "$pub_volume" <<<"$existing_pub_volumes"; then
+  echo "Expected a new pub cache for the smoke workspace" >&2
+  exit 1
+fi
 # Expand these variables inside the container, not on the runner.
 # shellcheck disable=SC2016
 devcontainer exec --workspace-folder "$sample" bash -c '
@@ -66,7 +86,19 @@ devcontainer exec --workspace-folder "$sample" bash -c '
   flutter test --platform chrome
   flutter build web
   flutter build linux
+  touch "$PUB_CACHE/.smoke-before-rebuild"
+  rm .dart_tool/package_config.json
 '
 # Reopening an existing Flutter project must also run pub get successfully.
 devcontainer up --workspace-folder "$sample" --remove-existing-container
+# shellcheck disable=SC2016
+devcontainer exec --workspace-folder "$sample" bash -c '
+  set -euo pipefail
+  test "$(id -un)" = vscode
+  test -f .dart_tool/package_config.json
+  test -f "$PUB_CACHE/.smoke-before-rebuild"
+  touch "$PUB_CACHE/.smoke-after-rebuild"
+  flutter pub get --offline
+'
+test "$(cat "$sample/Dockerfile")" = 'FROM scratch'
 printf 'Flutter template smoke test passed.\n'

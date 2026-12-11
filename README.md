@@ -10,7 +10,7 @@ This repository provides a Flutter development environment for VS Code Dev Conta
 
 | Category | Template | Template reference | Description | Documentation |
 |----------|----------|-------|-------------|---------------|
-| Flutter Development | Flutter | `ghcr.io/techiro/devcontainer-template/flutter:2` | Flutter 3.47.9, bundled Dart SDK, Chromium and Linux build tools | [src/flutter/README.md](src/flutter/README.md) |
+| Flutter Development | Flutter | `ghcr.io/techiro/devcontainer-template/flutter:2.1.0` (after publication) | Flutter 3.47.9, bundled Dart SDK, Chromium and Linux build tools | [Flutter setup guide](src/flutter/README.md) |
 
 ## Usage
 
@@ -19,9 +19,9 @@ This repository provides a Flutter development environment for VS Code Dev Conta
 3. Clone this repository and open it in VS Code.
 4. Run **Dev Containers: Reopen in Container**. The repository's own configuration builds the same Flutter environment as the template.
 
-To add the published template to an existing project, or to debug a new Flutter app, follow the [Flutter setup guide](src/flutter/README.md).
+To add this version to an existing app, use the configuration in this checkout or the exact published tag. Earlier releases on the floating `:2` tag place a Dockerfile at the project root. Version 2.1.0 keeps the Flutter Dockerfile under `.devcontainer/`. See the [installation steps](src/flutter/README.md#apply-to-an-existing-project).
 
-The registry reference is an **OCI Dev Container Template**, not a runnable Docker image. The template builds its included Dockerfile; it does not depend on a separately published Flutter image.
+The registry reference is an **OCI Dev Container Template**, not a runnable Docker image. The template builds its included Dockerfile; it does not depend on a separately published Flutter image. To create a sample and start a browser preview, follow the [new application guide](src/flutter/README.md#start-a-new-application).
 
 ## Dependency audits
 
@@ -111,13 +111,13 @@ debugging or interactive preview follows from a successful CLI/CI run.
 
 ### Validate the full container locally
 
-Run the same smoke test as CI from a host with Docker running:
+Run the same smoke test as CI on a host with Docker running, Node.js 20 or newer, `npx`, Bash and Python 3.
 
 ```sh
 npx --yes --package=@devcontainers/cli@0.90.0 -- bash test/flutter-smoke.sh
 ```
 
-This applies the template's default options in a temporary workspace, checks empty and existing projects, runs analyzer and VM/Chromium tests, and builds Web and Linux apps. It removes its test container on exit and leaves the temporary workspace path in the log for inspection.
+This checks empty and existing projects with the template defaults, runs the analyzer and VM/Chromium tests, and builds Web and Linux apps. The script prints the smoke workspace path and retains that directory, including generated files, under `${XDG_CACHE_HOME:-$HOME/.cache}/devcontainer-template/` for inspection. Each run creates a separate directory. The test container and its dedicated pub cache volume are removed at exit.
 
 1. Fork the repository
 2. Create a new branch
