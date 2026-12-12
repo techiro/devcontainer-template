@@ -10,6 +10,10 @@ on:
         description: Publish templates after all checks pass (main only)
         type: boolean
         default: false
+      mobile:
+        description: Test a Flutter sample on Android and iOS (non-publishing runs only)
+        type: boolean
+        default: false
   schedule:
     - cron: '17 3 * * 1'
 
@@ -21,6 +25,79 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  mobile:
+    if: github.event_name == 'workflow_dispatch' && inputs.mobile && !inputs.publish
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android
+            runner: ubuntu-24.04
+          - platform: ios
+            runner: macos-26
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the template's Flutter SDK on the host
+        run: |
+          version=$(jq -er '.options.flutterVersion.default' src/flutter/devcontainer-template.json)
+          git clone --quiet --depth 1 --branch "$version" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Create the counter app and reuse its tap test on the device
+        run: |
+          flutter config --no-analytics
+          flutter --version
+          flutter create --platforms=${{ matrix.platform }} "$RUNNER_TEMP/mobile_smoke"
+          cd "$RUNNER_TEMP/mobile_smoke"
+          flutter pub add 'dev:integration_test:{sdk: flutter}'
+          mkdir integration_test
+          cat > integration_test/counter_test.dart <<'DART'
+          import 'package:integration_test/integration_test.dart';
+          import '../test/widget_test.dart' as counter;
+
+          void main() {
+            IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+            counter.main();
+          }
+          DART
+      - name: Build a debug APK and boot an Android emulator
+        if: matrix.platform == 'android'
+        run: |
+          cd "$RUNNER_TEMP/mobile_smoke"
+          flutter build apk --debug
+          test -s build/app/outputs/flutter-apk/app-debug.apk
+          image='system-images;android-35;default;x86_64'
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$tools/sdkmanager" "emulator" "$image"
+          echo no | "$tools/avdmanager" create avd --name smoke --package "$image"
+          sudo chown "$USER" /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -avd smoke -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -port 5554 &
+          adb -s emulator-5554 wait-for-device
+          until [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed)" == 1 ]]; do sleep 2; done
+          echo "DEVICE=emulator-5554" >> "$GITHUB_ENV"
+      - name: Build for the iOS Simulator and boot an iPhone
+        if: matrix.platform == 'ios'
+        run: |
+          cd "$RUNNER_TEMP/mobile_smoke"
+          xcodebuild -version
+          flutter build ios --simulator --debug
+          test -d build/ios/iphonesimulator/Runner.app
+          udid=$(xcrun simctl list devices available -j | jq -er '
+            [.devices | to_entries[] | select(.key | contains("SimRuntime.iOS")) |
+              .value[] | select(.name | startswith("iPhone"))] | last.udid')
+          xcrun simctl bootstatus "$udid" -b
+          echo "DEVICE=$udid" >> "$GITHUB_ENV"
+      - name: Verify that tapping + increments the counter
+        run: |
+          cd "$RUNNER_TEMP/mobile_smoke"
+          flutter test -d "$DEVICE" integration_test/counter_test.dart --reporter expanded
+
   validate:
     strategy:
       fail-fast: false
