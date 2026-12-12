@@ -3,7 +3,9 @@
   "build": {
     "dockerfile": "Dockerfile",
     "args": {
-      "FLUTTER_VERSION": "${templateOption:flutterVersion}"
+      "FLUTTER_VERSION": "${templateOption:flutterVersion}",
+      "HOST_UID": "${localEnv:FLUTTER_DEVCONTAINER_UID}",
+      "HOST_GID": "${localEnv:FLUTTER_DEVCONTAINER_GID}"
     }
   },
   "customizations": {

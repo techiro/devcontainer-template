@@ -43,23 +43,36 @@ BASH
 chmod 0555 /usr/local/bin/chromium-sandboxed
 SH
 
-# Install from the upstream SDK rather than an unmaintained third-party image.
-# Keep the SDK and package cache writable by VS Code's non-root user.
-ARG FLUTTER_VERSION=3.50.3
-RUN git clone --depth 1 --branch "${FLUTTER_VERSION}" https://github.com/flutter/flutter.git "${FLUTTER_ROOT}" \
-    && mkdir -p "${PUB_CACHE}" \
-    && chown -R vscode:vscode "${FLUTTER_ROOT}" "${PUB_CACHE}"
+# On Linux the Dev Container CLI remaps the entire home when IDs differ.
+# If the host supplied its IDs, align them while the home is still small.
+# Leave existing users and groups alone, as the CLI does.
+ARG HOST_UID
+ARG HOST_GID
+RUN <<'SH'
+set -eu
+if [ -n "${HOST_UID:-}" ] && [ -n "${HOST_GID:-}" ]; then
+    if [ "$HOST_UID" != "$(id -u vscode)" ]; then
+        getent passwd "$HOST_UID" >/dev/null && exit 0
+        usermod --uid "$HOST_UID" vscode
+    fi
+    if ! getent group "$HOST_GID" >/dev/null; then
+        groupmod --gid "$HOST_GID" vscode
+        chown -R vscode:vscode /home/vscode
+    fi
+fi
+SH
 
 USER vscode
-RUN flutter config --no-analytics --enable-web --enable-linux-desktop \
+WORKDIR /home/vscode
+
+# Install the upstream SDK directly as its owner. Android needs a separate SDK.
+ARG FLUTTER_VERSION=3.50.3
+RUN git clone --depth 1 --branch "${FLUTTER_VERSION}" https://github.com/flutter/flutter.git "${FLUTTER_ROOT}" \
+    && mkdir -p "${PUB_CACHE}"
+
+RUN flutter config --no-analytics --enable-web --enable-linux-desktop --no-enable-android \
     && dart --disable-analytics \
     && flutter precache --web --linux \
     && flutter --version
-
-# Match the advertised Web/Linux toolchain; Android can be enabled after adding
-# an Android SDK to a project-specific derived image.
-RUN flutter config --no-enable-android
-
-WORKDIR /home/vscode
 
 CMD ["/bin/bash"]

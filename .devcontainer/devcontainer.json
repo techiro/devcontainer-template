@@ -2,7 +2,11 @@
   "name": "Flutter Template Development",
   "build": {
     "dockerfile": "../src/flutter/.devcontainer/Dockerfile",
-    "context": "../src/flutter/.devcontainer"
+    "context": "../src/flutter/.devcontainer",
+    "args": {
+      "HOST_UID": "${localEnv:FLUTTER_DEVCONTAINER_UID}",
+      "HOST_GID": "${localEnv:FLUTTER_DEVCONTAINER_GID}"
+    }
   },
   "customizations": {
     "vscode": {
