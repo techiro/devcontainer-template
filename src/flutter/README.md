@@ -1,6 +1,6 @@
 # Flutter for Dev Containers
 
-Flutter 3.47.9 with bundled Dart 3.13.7, Chromium and Linux build tools on
+Flutter 3.50.3 with bundled Dart 3.14.3, Chromium and Linux build tools on
 Debian Bookworm. Runs as `vscode` on `linux/amd64` and `linux/arm64`.
 
 ## Apply to an existing project
@@ -9,7 +9,7 @@ Debian Bookworm. Runs as `vscode` on `linux/amd64` and `linux/arm64`.
 current source with Bash and Python 3. The installer and CI use the same
 [template defaults](devcontainer-template.json).
 
-**From GHCR**, use Node.js 20+ and npx after version 2.1.0 is published.
+**From GHCR**, use Node.js 20+ and npx after version 2.1.1 is published.
 This is an OCI template that builds its included Dockerfile. Older releases
 on the floating `:2` tag can overwrite a project's root Dockerfile.
 Apply the exact tag in an empty directory first.
@@ -18,7 +18,7 @@ Apply the exact tag in an empty directory first.
 staging=$(mktemp -d)
 npx --yes @devcontainers/cli@0.90.0 templates apply \
   --workspace-folder "$staging" \
-  --template-id ghcr.io/techiro/devcontainer-template/flutter:2.1.0
+  --template-id ghcr.io/techiro/devcontainer-template/flutter:2.1.1
 ```
 
 Copy `$staging/.devcontainer/` to your project or merge with existing settings.

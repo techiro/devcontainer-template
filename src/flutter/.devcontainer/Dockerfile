@@ -45,7 +45,7 @@ SH
 
 # Install from the upstream SDK rather than an unmaintained third-party image.
 # Keep the SDK and package cache writable by VS Code's non-root user.
-ARG FLUTTER_VERSION=3.47.9
+ARG FLUTTER_VERSION=3.50.3
 RUN git clone --depth 1 --branch "${FLUTTER_VERSION}" https://github.com/flutter/flutter.git "${FLUTTER_ROOT}" \
     && mkdir -p "${PUB_CACHE}" \
     && chown -R vscode:vscode "${FLUTTER_ROOT}" "${PUB_CACHE}"
