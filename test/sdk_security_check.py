@@ -8,6 +8,8 @@ import urllib.error
 import urllib.request
 
 KNOWN_ADVISORY = "GHSA-frr6-h895-5pxp"
+REPOSITORIES = ("dart-lang/sdk", "flutter/flutter")
+PAGE_SIZE = 100
 MINIMUM = {"Flutter SDK": (3, 47, 8), "Dart SDK": (3, 13, 7)}
 
 
@@ -92,23 +94,47 @@ def fetch_page(request):
 
 
 def fetch_advisories(evidence=None):
-    advisories = {}
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "flutter-template-security-check",
                "X-GitHub-Api-Version": "2022-11-28"}
     if os.environ.get("GITHUB_TOKEN"):
         headers["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
-    for repository in ("dart-lang/sdk", "flutter/flutter"):
+
+    def download(repository, page):
+        url = f"https://api.github.com/repos/{repository}/security-advisories?per_page={PAGE_SIZE}&page={page}"
+        data = fetch_page(urllib.request.Request(url, headers=headers))
+        if evidence is not None:
+            evidence.append({"repository": repository, "page": page, "response": data})
+        return data
+
+    return collect_advisories(download)
+
+
+def advisories_from_pages(pages):
+    remaining = iter(pages)
+
+    def replay(repository, page):
+        entry = next(remaining, None)
+        if not entry or (entry["repository"], entry["page"]) != (repository, page):
+            raise ValueError(f"Missing advisory page {repository} #{page}")
+        return entry["response"]
+
+    advisories = collect_advisories(replay)
+    for _ in remaining:
+        raise ValueError("Unexpected extra advisory page")
+    return advisories
+
+
+def collect_advisories(read_page):
+    advisories = {}
+    for repository in REPOSITORIES:
         page = 1
         while True:
-            url = f"https://api.github.com/repos/{repository}/security-advisories?per_page=100&page={page}"
-            data = fetch_page(urllib.request.Request(url, headers=headers))
-            if evidence is not None:
-                evidence.append({"repository": repository, "page": page, "response": data})
-            if not isinstance(data, list):
+            data = read_page(repository, page)
+            if not isinstance(data, list) or len(data) > PAGE_SIZE:
                 raise ValueError("Unexpected advisory response")
             for advisory in data:
                 advisories[advisory["ghsa_id"]] = advisory
-            if len(data) < 100:
+            if len(data) < PAGE_SIZE:
                 break
             page += 1
     return list(advisories.values())

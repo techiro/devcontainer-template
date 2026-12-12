@@ -1,7 +1,50 @@
 #!/usr/bin/env bash
 set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$repo_root"
+
+apply_template() {
+  python3 -I - "$repo_root/src/flutter" "$1" <<'PYTHON'
+import json
+from pathlib import Path
+import sys
+
+source, project = map(Path, sys.argv[1:])
+target = project / ".devcontainer"
+if not project.is_dir():
+    sys.exit(f"Project directory does not exist: {project}")
+for path in (target, project / ".devcontainer.json"):
+    if path.exists() or path.is_symlink():
+        sys.exit(f"Existing configuration: {path}. Apply to an empty directory and merge manually.")
+
+metadata = json.loads((source / "devcontainer-template.json").read_text())
+template = source / ".devcontainer"
+config = (template / "devcontainer.json").read_text()
+for name, option in metadata["options"].items():
+    config = config.replace("${templateOption:" + name + "}", option["default"])
+if "${templateOption:" in config or json.loads(config)["build"]["dockerfile"] != "Dockerfile":
+    sys.exit("Invalid Flutter template configuration")
+if (source / "Dockerfile").exists():
+    sys.exit("Template would replace the project Dockerfile")
+
+files = {name: (template / name).read_bytes()
+         for name in ("Dockerfile", "chromium-seccomp.json", "LICENSE.seccomp")}
+target.mkdir()
+for name, data in files.items():
+    (target / name).write_bytes(data)
+(target / "devcontainer.json").write_text(config)
+print(f"Installed Flutter configuration in {target}")
+PYTHON
+}
+
+if (( $# )); then
+  if [[ $# != 2 || $1 != --apply-only || -z $2 ]]; then
+    echo "Usage: bash $0 [--apply-only PROJECT_DIRECTORY]" >&2
+    exit 2
+  fi
+  apply_template "$2"
+  exit
+fi
+
 cache_root="${XDG_CACHE_HOME:-$HOME/.cache}/devcontainer-template"
 mkdir -p "$cache_root"
 sample="$(mktemp -d "$cache_root/flutter.XXXXXX")"
@@ -26,24 +69,8 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
-export SAMPLE_DIR="$sample"
-python3 - <<'PY'
-import json, os, pathlib, shutil
-source = pathlib.Path('src/flutter')
-target = pathlib.Path(os.environ['SAMPLE_DIR'])
-metadata = json.loads((source / 'devcontainer-template.json').read_text())
-project_dockerfile = target / 'Dockerfile'
-project_dockerfile.write_text('FROM scratch\n')
-assert not (source / 'Dockerfile').exists(), 'Template would replace the project Dockerfile'
-shutil.copytree(source / '.devcontainer', target / '.devcontainer')
-config = target / '.devcontainer/devcontainer.json'
-text = config.read_text()
-for name, option in metadata['options'].items():
-    text = text.replace('${templateOption:' + name + '}', option['default'])
-assert '${templateOption:' not in text
-config.write_text(text)
-assert (config.parent / json.loads(text)['build']['dockerfile']).samefile(config.parent / 'Dockerfile')
-PY
+printf 'FROM scratch\n' > "$sample/Dockerfile"
+apply_template "$sample"
 devcontainer up --workspace-folder "$sample"
 container_id="$(docker ps -q --filter "label=devcontainer.local_folder=$sample")"
 source_image="$(docker inspect --format '{{.Config.Image}}' "$container_id")"
