@@ -2,6 +2,7 @@ import copy
 import json
 import os
 from pathlib import Path
+import platform
 import subprocess
 import tempfile
 import unittest
@@ -199,6 +200,30 @@ class DependencyAuditTest(unittest.TestCase):
         for name in ("Dockerfile", "README.md"):
             self.assertEqual((project / name).read_text(), "original")
         self.assertFalse((self.directory / "cache/devcontainer-template").exists())
+
+    @unittest.skipUnless(platform.system() == "Linux", "Dev Containers adjusts user IDs on Linux")
+    def test_smoke_passes_host_ids_to_the_installed_template(self):
+        root = Path(audit.__file__).resolve().parents[1]
+        (self.directory / "docker").write_text("#!/bin/sh\nexit 0\n")
+        (self.directory / "devcontainer").write_text("""#!/bin/sh
+set -eu
+test "$1" = up
+printf '%s:%s' "$FLUTTER_DEVCONTAINER_UID" "$FLUTTER_DEVCONTAINER_GID" > "$3/ids"
+exit 17
+""")
+        for name in ("docker", "devcontainer"):
+            (self.directory / name).chmod(0o755)
+        env = dict(os.environ, PATH=str(self.directory) + os.pathsep + os.environ["PATH"],
+                   XDG_CACHE_HOME=str(self.directory), SECURITY_REPORT_DIR=str(self.directory))
+        result = subprocess.run(["bash", str(root / "test/flutter-smoke.sh")], env=env,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 17, result.stderr)
+        sample, = (self.directory / "devcontainer-template").iterdir()
+        self.assertEqual((sample / "ids").read_text(), f"{os.getuid()}:{os.getgid()}")
+        for workspace in (sample, root):
+            args = audit.read_json(workspace / ".devcontainer/devcontainer.json")["build"]["args"]
+            self.assertEqual(args["HOST_UID"], "${localEnv:FLUTTER_DEVCONTAINER_UID}")
+            self.assertEqual(args["HOST_GID"], "${localEnv:FLUTTER_DEVCONTAINER_GID}")
 
     def test_smoke_failure_keeps_image_and_sdk_evidence_for_audits(self):
         # Exercise the real shell script with fake container commands, failing after version capture.

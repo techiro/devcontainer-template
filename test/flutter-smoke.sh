@@ -71,6 +71,11 @@ cleanup() {
 trap cleanup EXIT
 printf 'FROM scratch\n' > "$sample/Dockerfile"
 apply_template "$sample"
+if [[ "$OSTYPE" == linux* ]]; then
+  FLUTTER_DEVCONTAINER_UID="$(id -u)"
+  FLUTTER_DEVCONTAINER_GID="$(id -g)"
+  export FLUTTER_DEVCONTAINER_UID FLUTTER_DEVCONTAINER_GID
+fi
 devcontainer up --workspace-folder "$sample"
 container_id="$(docker ps -q --filter "label=devcontainer.local_folder=$sample")"
 source_image="$(docker inspect --format '{{.Config.Image}}' "$container_id")"
@@ -106,7 +111,6 @@ devcontainer exec --workspace-folder "$sample" bash -c '
   "$CHROME_EXECUTABLE" --no-sandbox --headless=new --disable-dev-shm-usage \
     --allow-chrome-scheme-url --dump-dom chrome://sandbox > /tmp/chromium-sandbox.html
   python3 -c '\''import re; s=re.sub("<[^>]+>", " ", open("/tmp/chromium-sandbox.html").read()); s=" ".join(s.split()); required=["PID namespaces Yes", "Network namespaces Yes", "Seccomp-BPF sandbox Yes", "adequately sandboxed"]; assert all(token in s for token in required), s'\''
-  flutter --version
   flutter create --platforms=web,linux --project-name=template_smoke .
   flutter analyze --fatal-infos
   flutter test

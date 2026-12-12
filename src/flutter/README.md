@@ -67,6 +67,21 @@ workspace and engine. Rebuilds reuse downloads. When upgrading from earlier
 2.x versions, review the app's root Dockerfile before moving or removing it.
 The template now keeps its own Dockerfile under `.devcontainer/`.
 
+### Faster first builds on Linux
+
+When your Linux UID or GID differs from the image default, Dev Containers
+can copy the SDK into a new layer while changing its owner. To set the IDs
+before the SDK download, start Dev Containers with both variables set on
+the host. For example, with the Dev Container CLI, run this in your project.
+
+```sh
+FLUTTER_DEVCONTAINER_UID="$(id -u)" FLUTTER_DEVCONTAINER_GID="$(id -g)" \
+  devcontainer up --workspace-folder .
+```
+
+The Linux smoke test sets these automatically. Without them, the usual
+Dev Containers UID adjustment still applies.
+
 ## Platform limits
 
 `flutter build linux` compiles a desktop app. Running it requires a display server.
