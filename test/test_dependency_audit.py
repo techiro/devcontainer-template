@@ -167,6 +167,39 @@ class DependencyAuditTest(unittest.TestCase):
         self.assertFalse(audit.read_json(self.directory / "audit-summary.json")["passed"])
         self.assertIn("公開を停止", (self.directory / "summary.md").read_text())
 
+    def test_local_install_preserves_project_and_refuses_existing_configuration(self):
+        root = Path(audit.__file__).resolve().parents[1]
+        script = root / "test/flutter-smoke.sh"
+        project = self.directory / "my app"
+        project.mkdir()
+        for name in ("Dockerfile", "README.md", ".devcontainer.json"):
+            (project / name).write_text("original")
+
+        def install():
+            return subprocess.run(["bash", str(script), "--apply-only", project.name], cwd=self.directory,
+                                  env=dict(os.environ, XDG_CACHE_HOME=str(self.directory / "cache"),
+                                           DOCKER_HOST="unix:///nonexistent.sock"),
+                                  capture_output=True, text=True)
+
+        config = project / ".devcontainer"
+        self.assertNotEqual(install().returncode, 0)
+        self.assertFalse(config.exists())
+        (project / ".devcontainer.json").unlink()
+        result = install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        metadata = audit.read_json(root / "src/flutter/devcontainer-template.json")
+        build = audit.read_json(config / "devcontainer.json")["build"]
+        self.assertEqual(build["args"]["FLUTTER_VERSION"], metadata["options"]["flutterVersion"]["default"])
+        self.assertTrue((config / build["dockerfile"]).samefile(config / "Dockerfile"))
+        for name in ("Dockerfile", "chromium-seccomp.json", "LICENSE.seccomp"):
+            self.assertTrue((config / name).is_file())
+        (config / "devcontainer.json").write_text("custom")
+        self.assertNotEqual(install().returncode, 0)
+        self.assertEqual((config / "devcontainer.json").read_text(), "custom")
+        for name in ("Dockerfile", "README.md"):
+            self.assertEqual((project / name).read_text(), "original")
+        self.assertFalse((self.directory / "cache/devcontainer-template").exists())
+
     def test_smoke_failure_keeps_image_and_sdk_evidence_for_audits(self):
         # Exercise the real shell script with fake container commands, failing after version capture.
         bin_dir = self.directory / "bin"
