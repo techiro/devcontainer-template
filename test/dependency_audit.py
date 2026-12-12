@@ -1,5 +1,6 @@
 """Run independent dependency audits and assemble a fail-closed CI report."""
 import argparse
+from collections import Counter
 from datetime import datetime, timezone
 import html
 import json
@@ -10,15 +11,10 @@ import subprocess
 import sys
 
 from image_security_check import summarize as summarize_image
-from sdk_security_check import audit as audit_sdk
+from sdk_security_check import advisories_from_pages, audit as audit_sdk, check as check_sdk
 
 AUDITS = ("npm", "sdk", "os")
 STATES = {"pass", "findings", "error", "skipped"}
-EVIDENCE = {
-    "npm": ("cli-audit.json", "cli-package-lock.json"),
-    "sdk": ("sdk-version.json", "sdk-advisories.json"),
-    "os": ("os-vulnerabilities.json", "os-sbom.cdx.json", "security-summary.json"),
-}
 
 
 def write_json(path, data):
@@ -40,10 +36,12 @@ def npm_result(report, returncode):
     if not isinstance(report["vulnerabilities"], dict):
         raise ValueError("npm vulnerability inventory is invalid")
     counts = report["metadata"]["vulnerabilities"]
-    if any(type(counts.get(key)) is not int or counts[key] < 0
-           for key in ("info", "low", "moderate", "high", "critical", "total")):
-        raise ValueError("npm vulnerability counts are missing or invalid")
-    if counts["total"] != sum(counts[key] for key in ("info", "low", "moderate", "high", "critical")):
+    inventory = Counter(item["severity"] for item in report["vulnerabilities"].values())
+    severities = ("info", "low", "moderate", "high", "critical")
+    if any(type(counts.get(key)) is not int or counts[key] != inventory[key] for key in severities):
+        raise ValueError("npm vulnerability counts disagree with the inventory")
+    if (type(counts.get("total")) is not int or counts["total"] != len(report["vulnerabilities"])
+            or inventory.keys() - set(severities)):
         raise ValueError("npm vulnerability totals are inconsistent")
     blocking = counts["high"] + counts["critical"]
     if returncode not in (0, 1) or (returncode == 1 and not blocking):
@@ -112,6 +110,34 @@ def tool_version(command):
         return "unavailable"
 
 
+def verify_pass(kind, directory, result):
+    if kind == "npm":
+        lock = read_json(directory / "cli-package-lock.json")
+        if not lock["packages"]["node_modules/@devcontainers/cli"]["version"]:
+            raise ValueError("Missing installed CLI version")
+        report = npm_result(read_json(directory / "cli-audit.json"), 0)
+        if report["blocking_count"] or report["counts"] != result["counts"]:
+            raise ValueError("npm findings disagree with the audit result")
+    elif kind == "sdk":
+        versions = read_json(directory / "sdk-version.json")
+        report = read_json(directory / "sdk-advisories.json")
+        evaluated = check_sdk(versions, advisories_from_pages(report["pages"]))
+        if (report["versions"] != versions or report["status"] != "pass" or report["blocking_count"]
+                or report["evaluated"] != evaluated or result["counts"]["evaluated_package_advisories"] != len(evaluated)):
+            raise ValueError("SDK evidence disagrees with the audit result")
+    else:
+        image = (directory / "image-id.txt").read_text().strip()
+        details = summarize_image(read_json(directory / "os-vulnerabilities.json"), image)
+        if (not image or details["fixable_high_critical"] or details != read_json(directory / "security-summary.json")
+                or details["unfixed_high_critical_package_cve_count"] != result["review_count"]
+                or details["package_cve_counts"] != result["counts"]):
+            raise ValueError("OS findings disagree with the audit result")
+        sbom = read_json(directory / "os-sbom.cdx.json")
+        components = sbom.get("components")
+        if sbom.get("bomFormat") != "CycloneDX" or not isinstance(components, list) or not components:
+            raise ValueError("Missing CycloneDX inventory")
+
+
 def aggregate(directory, steps):
     audits = {}
     for kind in AUDITS:
@@ -125,12 +151,7 @@ def aggregate(directory, steps):
             if result["status"] == "pass":
                 if result["blocking_count"] or steps.get(kind, {}).get("outcome") != "success":
                     raise ValueError("Pass result contradicts findings or step outcome")
-                for name in EVIDENCE[kind]:
-                    read_json(directory / name)
-                if kind == "os":
-                    # Revalidate image identity at the final gate, too.
-                    summarize_image(read_json(directory / "os-vulnerabilities.json"),
-                                    (directory / "image-id.txt").read_text().strip())
+                verify_pass(kind, directory, result)
         except Exception as error:
             result = {"status": "error", "reason": f"Missing/invalid result: {error}",
                       "blocking_count": 0, "review_count": 0}

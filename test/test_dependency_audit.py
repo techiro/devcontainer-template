@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import dependency_audit as audit
+import sdk_security_check as sdk
 
 
 def npm_report(high=0):
@@ -35,12 +36,52 @@ class DependencyAuditTest(unittest.TestCase):
         audit.write_json(self.directory / name, value)
 
     def passing_reports(self):
-        for kind in audit.AUDITS:
-            self.write(f"{kind}-result.json", {"status": "pass", "reason": "", "blocking_count": 0, "review_count": 0})
-            for name in audit.EVIDENCE[kind]:
-                self.write(name, {})
-        self.write("os-vulnerabilities.json", os_report())
+        versions = {"frameworkVersion": "3.47.9", "dartSdkVersion": "3.13.7"}
+        pages = [{"repository": "dart-lang/sdk", "page": 1,
+                  "response": [{"ghsa_id": sdk.KNOWN_ADVISORY, "severity": "high", "vulnerabilities": [
+                      {"package": {"name": "Dart SDK"}, "vulnerable_version_range": "< 3.13.7"}]}]},
+                 {"repository": "flutter/flutter", "page": 1, "response": []}]
+        self.write("sdk-version.json", versions)
+        self.write("sdk-advisories.json", {"versions": versions, "pages": pages, "status": "pass",
+                   "evaluated": sdk.check(versions, pages[0]["response"]), "blocking_count": 0, "reason": ""})
+        self.write("cli-audit.json", npm_report())
+        self.write("cli-package-lock.json", {"packages": {"node_modules/@devcontainers/cli": {"version": "0.90.0"}}})
+        self.write("os-sbom.cdx.json", {"bomFormat": "CycloneDX", "components": [{"name": "example"}]})
         (self.directory / "image-id.txt").write_text("sha256:test")
+        self.write_os_reports(os_report())
+        for kind, counts in (("npm", npm_report()["metadata"]["vulnerabilities"]),
+                             ("sdk", {"evaluated_package_advisories": 1})):
+            self.write(f"{kind}-result.json", {"status": "pass", "reason": "", "blocking_count": 0,
+                                               "review_count": 0, "counts": counts})
+
+    def write_os_reports(self, report):
+        self.write("os-vulnerabilities.json", report)
+        details = audit.summarize_image(report, "sha256:test")
+        self.write("security-summary.json", details)
+        self.write("os-result.json", {"status": "pass", "reason": "", "blocking_count": 0,
+                   "review_count": details["unfixed_high_critical_package_cve_count"],
+                   "counts": details["package_cve_counts"]})
+
+    def test_passing_steps_cannot_override_contradictory_evidence(self):
+        self.passing_reports()
+        image = os_report()
+        image["Results"][0]["Vulnerabilities"].append({
+            "Severity": "HIGH", "FixedVersion": "2", "InstalledVersion": "1",
+            "VulnerabilityID": "CVE-test", "PkgName": "example"})
+        sdk_report = audit.read_json(self.directory / "sdk-advisories.json")
+        for name, evidence in [
+            ("cli-audit.json", npm_report(1)), ("cli-package-lock.json", {}),
+            ("cli-audit.json", dict(npm_report(), vulnerabilities={"example": {"severity": "high"}})),
+            ("os-sbom.cdx.json", {"bomFormat": "CycloneDX", "components": "unavailable"}),
+            ("sdk-advisories.json", dict(sdk_report, status="error")),
+            ("sdk-advisories.json", dict(sdk_report, pages=sdk_report["pages"][:1])),
+            ("sdk-version.json", dict(sdk_report["versions"], dartSdkVersion="3.13.6")),
+            ("os-sbom.cdx.json", {}), ("os-vulnerabilities.json", image), ("security-summary.json", {}),
+        ]:
+            with self.subTest(report=name, fields=list(evidence)):
+                self.passing_reports()
+                self.write(name, evidence)
+                self.assertFalse(audit.aggregate(self.directory, self.steps)["passed"])
 
     def test_npm_high_is_a_finding_and_api_errors_are_not_findings(self):
         self.assertEqual(audit.npm_result(npm_report(1), 1)["status"], "findings")
@@ -110,7 +151,10 @@ class DependencyAuditTest(unittest.TestCase):
 
     def test_unfixed_findings_are_visible_without_blocking(self):
         self.passing_reports()
-        self.write("os-result.json", {"status": "pass", "reason": "", "blocking_count": 0, "review_count": 3})
+        report = os_report()
+        report["Results"][0]["Vulnerabilities"].append({
+            "Severity": "CRITICAL", "InstalledVersion": "1", "VulnerabilityID": "CVE-test", "PkgName": "example"})
+        self.write_os_reports(report)
         result = audit.aggregate(self.directory, self.steps)
         self.assertTrue(result["passed"])
         self.assertIn("未修正のOS High/Critical", audit.markdown(result))
