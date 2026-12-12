@@ -74,11 +74,15 @@ class SdkSecurityCheckTest(unittest.TestCase):
     def test_transient_api_errors_retry_but_authentication_errors_do_not(self):
         request = security.urllib.request.Request("https://api.github.com/example")
         for code in (401, 403, 429, 500, 503):
-            error = urllib.error.HTTPError(request.full_url, code, "error", {}, None)
-            with self.subTest(code=code), patch.object(security.urllib.request, "urlopen", side_effect=error) as fetch:
-                with self.assertRaises(urllib.error.HTTPError):
+            attempts = 1 if code in (401, 403) else 4
+            errors = [urllib.error.HTTPError(request.full_url, code, "error", {}, io.BytesIO())
+                      for _ in range(attempts)]
+            with self.subTest(code=code), patch.object(security.urllib.request, "urlopen", side_effect=errors) as fetch:
+                with self.assertRaises(urllib.error.HTTPError) as raised:
                     security.fetch_page(request)
-                self.assertEqual(fetch.call_count, 1 if code in (401, 403) else 4)
+                self.assertEqual(fetch.call_count, attempts)
+                self.assertIs(raised.exception, errors[-1])
+                self.assertTrue(all(error.closed for error in errors))
 
     def test_transient_network_failure_can_recover(self):
         with patch.object(security.urllib.request, "urlopen", side_effect=[OSError("offline"), io.BytesIO(b"[]")]) as fetch:
@@ -95,7 +99,8 @@ class SdkSecurityCheckTest(unittest.TestCase):
             self.assertEqual(result["blocking_count"], 2)
             self.assertEqual(len(json.loads(output.read_text())["pages"]), 2)
             auth_error = urllib.error.HTTPError("https://api.github.com", 401, "Unauthorized", {}, None)
-            with patch.object(security, "fetch_page", side_effect=[self.advisories, auth_error]):
+            first_page = io.BytesIO(json.dumps(self.advisories).encode())
+            with patch.object(security.urllib.request, "urlopen", side_effect=[first_page, auth_error]):
                 result = security.audit(versions, output)
             self.assertEqual(result["status"], "error")
             self.assertIn("Authentication/permission failure: HTTP 401", result["reason"])

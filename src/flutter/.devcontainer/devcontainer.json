@@ -1,8 +1,7 @@
 {
   "name": "Flutter Development Container",
   "build": {
-    "dockerfile": "../Dockerfile",
-    "context": "..",
+    "dockerfile": "Dockerfile",
     "args": {
       "FLUTTER_VERSION": "${templateOption:flutterVersion}"
     }
@@ -50,6 +49,9 @@
   },
   "postCreateCommand": "if [ -f pubspec.yaml ]; then flutter pub get; else flutter --version; fi",
   "remoteUser": "vscode",
+  "mounts": [
+    "source=flutter-pub-${devcontainerId},target=/home/vscode/.pub-cache,type=volume"
+  ],
   "forwardPorts": [
     3000
   ],

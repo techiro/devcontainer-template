@@ -80,6 +80,7 @@ def fetch_page(request):
             with urllib.request.urlopen(request, timeout=30) as response:
                 return json.load(response)
         except urllib.error.HTTPError as error:
+            error.close()
             if error.code != 429 and not 500 <= error.code <= 599:
                 raise
             if attempt == 3:

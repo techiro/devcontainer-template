@@ -7,40 +7,43 @@ The container installs the [official Flutter SDK](https://github.com/flutter/flu
 
 ## Apply to an existing project
 
-Start a Docker-compatible runtime and install VS Code's [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers).
+For local development, start a Docker-compatible runtime and install VS Code's [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers).
 
-The template writes `Dockerfile` and `.devcontainer/` into the target folder. Commit or back up existing configuration first, or apply it to an empty folder to inspect the files. From your project's root folder, apply the published template:
+**Install from this checkout.** Copy `src/flutter/.devcontainer/` into your project's root as `.devcontainer/`. In the copied `devcontainer.json`, replace `${templateOption:flutterVersion}` with `3.47.9`. If the project already has Dev Container configuration, merge the files and settings you need. Version 2.1.0 places the Flutter Dockerfile at `.devcontainer/Dockerfile`, so an app can keep its own root Dockerfile.
+
+**Install from the registry after 2.1.0 is published.** On a host with Node.js 20 or newer and `npx`, apply the exact tag to an empty staging directory. The floating `:2` tag can still resolve to an earlier release that writes a root Dockerfile.
 
 ```sh
+staging=$(mktemp -d)
 npx --yes @devcontainers/cli@0.90.0 templates apply \
-  --template-id ghcr.io/techiro/devcontainer-template/flutter:2 \
-  --template-args '{"flutterVersion":"3.47.9"}'
+  --workspace-folder "$staging" \
+  --template-id ghcr.io/techiro/devcontainer-template/flutter:2.1.0
 ```
 
-Then open the folder in VS Code and run **Dev Containers: Reopen in Container**.
+Copy the generated `$staging/.devcontainer/` to your project, or merge it with existing settings. The CLI fills in the SDK version. If the registry cannot find the exact tag, use the checkout instructions above.
 
-For a local checkout before publication, copy `Dockerfile` and `.devcontainer/` from this template into your project root, then replace `${templateOption:flutterVersion}` in `.devcontainer/devcontainer.json` with `3.47.9`. The workspace uses VS Code's default mount location, so the opened folder is the same folder shown in the Explorer and terminal. The supplied debug configurations are installed as container settings; no `.vscode/launch.json` needs to be overwritten.
+Open your project in VS Code and run **Dev Containers: Reopen in Container**. The first build installs the toolchain. When the project root contains a `pubspec.yaml`, the new container also runs `flutter pub get`. For Codespaces, commit the configuration to the branch you open in the codespace. The workspace uses VS Code's default mount location. The supplied debug configurations are installed as container settings; no `.vscode/launch.json` needs to be overwritten.
 
 ## Start a new application
 
-Opening an empty project works: dependency installation runs only when `pubspec.yaml` exists. In the container terminal, run:
+After opening an empty project with the template, run these commands in the container terminal. An explicit Dart package name also works in a folder named `my-app`.
 
 ```sh
-flutter create --platforms=web,linux .
+flutter create --platforms=web,linux --project-name=my_app .
 flutter analyze
 flutter test
 ```
 
-When opening this template repository itself, create your sample in a subfolder to preserve the repository README:
+If you opened this template repository itself, create the sample inside its mounted workspace. Edits here survive local container rebuilds and Codespaces stop/start.
 
 ```sh
-flutter create --platforms=web,linux /tmp/flutter_sample
-cd /tmp/flutter_sample
+flutter create --platforms=web,linux examples/flutter_sample
+cd examples/flutter_sample
 flutter analyze
 flutter test
 ```
 
-Open `/tmp/flutter_sample` with **File: Open Folder** inside the connected container before using its debug configurations.
+In the connected VS Code window, use **File: Open Folder** to open the new `examples/flutter_sample` folder. The supplied F5 configurations expect the opened folder to contain `lib/main.dart`.
 
 ## Run and debug
 
@@ -64,7 +67,11 @@ Widget tests can also be debugged directly: open `test/widget_test.dart`, set a 
 |---|---|---|
 | `flutterVersion` | Upstream Flutter tag, or `stable` for the stable branch | `3.47.9` |
 
-Select `stable` to resolve the newest stable SDK on a fresh image build. To refresh a cached SDK, use **Dev Containers: Rebuild Container Without Cache**. An existing project can also edit `build.args.FLUTTER_VERSION` in its generated `.devcontainer/devcontainer.json` and rebuild. The SDK and pub cache are writable by `vscode`; neither is stored under the workspace mount.
+To select another SDK at registry installation, pass `--template-args '{"flutterVersion":"stable"}'` to the apply command. In an installed project, edit `build.args.FLUTTER_VERSION` in `.devcontainer/devcontainer.json` and rebuild. The Dockerfile installs the SDK in `/home/vscode/flutter`. To refresh a cached build of the moving `stable` branch, run **Dev Containers: Rebuild Container Without Cache**.
+
+The SDK and pub cache are writable by `vscode`. Project dependencies downloaded by `flutter pub get` live in a workspace-specific Docker volume mounted at `/home/vscode/.pub-cache`. Rebuilding the same workspace on the same Docker engine reuses the downloads. A different workspace or Docker engine gets its own cache. Keep application source in the mounted workspace alongside `pubspec.yaml`.
+
+When upgrading from an earlier 2.x release, review the new `.devcontainer/` files and rebuild. Check how the project uses its existing root Dockerfile before removing or moving it.
 
 Version 2 replaces the unused `imageVariant` option with `flutterVersion` and ships the Dockerfile with the template. Dependabot checks the actual Dockerfile directory and GitHub Actions weekly. CI validates both architectures before publishing. Workflow actions use full commit SHAs; scheduled validation does not publish releases.
 

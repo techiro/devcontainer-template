@@ -1,8 +1,8 @@
 {
   "name": "Flutter Template Development",
   "build": {
-    "dockerfile": "../src/flutter/Dockerfile",
-    "context": "../src/flutter"
+    "dockerfile": "../src/flutter/.devcontainer/Dockerfile",
+    "context": "../src/flutter/.devcontainer"
   },
   "customizations": {
     "vscode": {
@@ -47,6 +47,9 @@
     }
   },
   "remoteUser": "vscode",
+  "mounts": [
+    "source=flutter-pub-${devcontainerId},target=/home/vscode/.pub-cache,type=volume"
+  ],
   "postCreateCommand": "flutter --version",
   "forwardPorts": [
     3000

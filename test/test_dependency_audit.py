@@ -128,7 +128,13 @@ class DependencyAuditTest(unittest.TestCase):
         bin_dir = self.directory / "bin"
         bin_dir.mkdir()
         commands = {
-            "docker": '#!/bin/bash\ncase "$1" in\n ps) echo container123;;\n inspect) echo tested-image;;\n image) if [ "$2" = inspect ]; then echo sha256:test; fi;;\nesac\n',
+            "docker": '''#!/bin/bash
+case "$1" in
+  ps) echo container123 ;;
+  inspect) if [[ "$3" == *Mounts* ]]; then echo flutter-pub-smoke; else echo tested-image; fi ;;
+  image) if [ "$2" = inspect ]; then echo sha256:test; fi ;;
+esac
+''',
             "devcontainer": '#!/bin/bash\nif [ "$1" = exec ]; then\n if [ "$4" = flutter ]; then echo \'{"frameworkVersion":"3.47.9","dartSdkVersion":"3.13.7"}\'; else exit 17; fi\nfi\n',
         }
         for name, contents in commands.items():

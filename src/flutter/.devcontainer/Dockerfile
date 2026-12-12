@@ -1,8 +1,6 @@
 # syntax=docker/dockerfile:1
 FROM mcr.microsoft.com/devcontainers/base:2-bookworm
 
-ARG FLUTTER_VERSION=3.47.9
-
 LABEL org.opencontainers.image.source="https://github.com/techiro/devcontainer-template"
 LABEL org.opencontainers.image.description="Flutter DevContainer for VS Code and Codespaces"
 LABEL org.opencontainers.image.licenses="MIT"
@@ -47,6 +45,7 @@ SH
 
 # Install from the upstream SDK rather than an unmaintained third-party image.
 # Keep the SDK and package cache writable by VS Code's non-root user.
+ARG FLUTTER_VERSION=3.47.9
 RUN git clone --depth 1 --branch "${FLUTTER_VERSION}" https://github.com/flutter/flutter.git "${FLUTTER_ROOT}" \
     && mkdir -p "${PUB_CACHE}" \
     && chown -R vscode:vscode "${FLUTTER_ROOT}" "${PUB_CACHE}"
